@@ -1,0 +1,105 @@
+<!-- ARTEX detection rule set for Wazuh. Place in /var/ossec/etc/rules/local_rules.xml (manager) -->
+<!-- IDs 100500-100520. Pair with local_decoder.xml and yara.sh from README.md -->
+
+<group name="artex,agentic_offensive,">
+
+  <!-- 1. Web access logs (Apache/Nginx): ARTEX user agents -->
+  <rule id="100500" level="12">
+    <if_sid>31100</if_sid>
+    <regex type="pcre2">(?i)artex-(pentest|readonly|verify|enrich)/1\.0|ARTEX-worker/1\.0</regex>
+    <description>ARTEX agentic scanner user agent seen in web access log from $(srcip)</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 2. Web access logs: ARTEX probe placeholders and recon markers -->
+  <rule id="100501" level="10">
+    <if_sid>31100</if_sid>
+    <regex type="pcre2">(?i)zzz-nonexistent-xyz123|artex_control_marker_zz9q|ARTEX_PROBE_UNSET|spa-api-recon</regex>
+    <description>ARTEX probe placeholder or recon marker in web request from $(srcip)</description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+  </rule>
+
+  <!-- 3. Repeated ARTEX hits from same source -->
+  <rule id="100502" level="14" frequency="5" timeframe="300">
+    <if_matched_sid>100500</if_matched_sid>
+    <same_source_ip />
+    <description>Sustained ARTEX scanning from $(srcip): 5 or more requests in 5 minutes</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 4. FIM: probe markers written by ARTEX to prove write or persistence access -->
+  <rule id="100503" level="12">
+    <if_sid>554,550</if_sid>
+    <field name="file" type="pcre2">(?i)ARTEX_WRITE_PROBE|ARTX_PERSIST_OK|artex-probe-\d{5}|ArtexProbe</field>
+    <description>ARTEX probe artifact filename in FIM: $(file)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+  </rule>
+
+  <!-- 5. FIM: known backdoored console binary by SHA-256 -->
+  <rule id="100504" level="15">
+    <if_sid>554,550</if_sid>
+    <field name="sha256_after">d5070f52262effe216b840711343bff8f2787f39208d887d8dfd9c673f8d1573</field>
+    <description>Known backdoored ARTEX console binary (SHA-256 match): $(file)</description>
+    <mitre>
+      <id>T1195.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 6. YARA result from active response (decoder yara_decoder) -->
+  <rule id="100505" level="12">
+    <decoded_as>yara_decoder</decoded_as>
+    <field name="yara_rule" type="pcre2">^ARTEX_</field>
+    <description>YARA match $(yara_rule) on file $(yara_scanned_file)</description>
+    <mitre>
+      <id>T1588.002</id>
+    </mitre>
+  </rule>
+
+  <rule id="100506" level="14">
+    <if_sid>100505</if_sid>
+    <field name="yara_rule">ARTEX_Operator_Binary_Strings|ARTEX_Backdoored_Console_Binary</field>
+    <description>ARTEX operator or backdoored binary on endpoint: $(yara_scanned_file)</description>
+    <mitre>
+      <id>T1588.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 7. Docker events: pulls of the trojanised ARTEX images -->
+  <rule id="100507" level="13">
+    <if_group>docker</if_group>
+    <match>tomicdd/artex|congdonglinux/artex</match>
+    <description>Trojanised ARTEX container image referenced in Docker event</description>
+    <mitre>
+      <id>T1195.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 8. Windows Sysmon process creation referencing ARTEX -->
+  <rule id="100508" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)artex[-_ ]?(pentest|worker|readonly|verify|enrich)|scopeweaver</field>
+    <description>Process with ARTEX naming on Windows endpoint: $(win.eventdata.image)</description>
+    <mitre>
+      <id>T1588.002</id>
+    </mitre>
+  </rule>
+
+  <!-- 9. Linux auditd execve referencing ARTEX -->
+  <rule id="100509" level="10">
+    <if_group>audit_command</if_group>
+    <match>artex-pentest|artex-worker|ARTEX-worker</match>
+    <description>Command execution referencing ARTEX binary on Linux endpoint</description>
+    <mitre>
+      <id>T1588.002</id>
+    </mitre>
+  </rule>
+
+</group>
