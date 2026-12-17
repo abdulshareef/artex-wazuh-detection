@@ -1,0 +1,155 @@
+# ARTEX Wazuh Detection
+
+Wazuh rules, decoder and YARA active-response setup for detecting ARTEX agentic offensive framework activity (operator binaries, web consoles, probe artifacts, scanner traffic).
+
+Contents:
+
+- `artex_wazuh_rules.xml`: Wazuh rules, IDs 100500 to 100509
+- This README: deployment steps
+
+## Credits and prerequisites
+
+The YARA rules this set drives (`ARTEX_Operator_Binary_Strings`, `ARTEX_Console_Web_Assets`, `ARTEX_Backdoored_Console_Binary`, `ARTEX_Probe_Artifacts_In_Files`) were authored by ThreatDefence (2026-11-20) and are not redistributed here. Save them as `artex.yar` from their original source before deployment.
+
+Requires: Wazuh 4.x, `yara` and `jq` on Linux endpoints.
+
+Untested in production. Validate on a lab agent first.
+
+## What the rules detect
+
+| Rule ID | Detects |
+|---|---|
+| 100500 | ARTEX user agents in Apache/Nginx access logs |
+| 100501 | ARTEX probe placeholders and recon markers in web requests |
+| 100502 | 5+ ARTEX user-agent hits from one source in 5 minutes (level 14) |
+| 100503 | Probe-marker filenames in FIM |
+| 100504 | SHA-256 match on the known backdoored console binary (level 15) |
+| 100505 | Any `ARTEX_*` YARA rule match via active response |
+| 100506 | Operator or backdoored-binary YARA match (level 14) |
+| 100507 | Docker events referencing tomicdd/artex or congdonglinux/artex |
+| 100508 | Sysmon process creation with ARTEX naming |
+| 100509 | Linux auditd execution referencing ARTEX binaries |
+
+Rules 100507 to 100509 need the Docker listener, Sysmon and auditd respectively. Skip any you do not collect.
+
+## 1. Endpoint (Linux agent)
+
+```
+apt install -y yara jq
+mkdir -p /var/ossec/ruleset/yara
+cp artex.yar /var/ossec/ruleset/yara/artex.yar
+```
+
+Active response script `/var/ossec/active-response/bin/yara.sh`:
+
+```bash
+#!/bin/bash
+LOG=/var/ossec/logs/active-responses.log
+RULES=/var/ossec/ruleset/yara/artex.yar
+read INPUT_JSON
+CMD=$(echo "$INPUT_JSON" | jq -r .command)
+FILE=$(echo "$INPUT_JSON" | jq -r .parameters.alert.syscheck.path)
+
+[ "$CMD" = "add" ] || exit 0
+[ -f "$FILE" ] || exit 0
+
+yara -C -w "$RULES" "$FILE" 2>/dev/null | while read -r line; do
+  RULE=$(echo "$line" | awk '{print $1}')
+  echo "wazuh-yara: INFO - Scan result: $RULE $FILE" >> "$LOG"
+done
+exit 0
+```
+
+```
+chown root:wazuh /var/ossec/active-response/bin/yara.sh
+chmod 750 /var/ossec/active-response/bin/yara.sh
+```
+
+Agent `ossec.conf`, inside `<syscheck>`:
+
+```xml
+<directories realtime="yes" check_all="yes">/var/www,/tmp,/opt,/dev/shm</directories>
+```
+
+Make sure the agent reads the active-response log:
+
+```xml
+<localfile>
+  <log_format>syslog</log_format>
+  <location>/var/ossec/logs/active-responses.log</location>
+</localfile>
+```
+
+Web servers: collect access logs, e.g.
+
+```xml
+<localfile>
+  <log_format>apache</log_format>
+  <location>/var/log/nginx/access.log</location>
+</localfile>
+```
+
+## 2. Manager
+
+`/var/ossec/etc/decoders/local_decoder.xml`:
+
+```xml
+<decoder name="yara_decoder">
+  <prematch>wazuh-yara:</prematch>
+</decoder>
+<decoder name="yara_decoder1">
+  <parent>yara_decoder</parent>
+  <regex>wazuh-yara: (\S+) - Scan result: (\S+) (\S+)</regex>
+  <order>log_type, yara_rule, yara_scanned_file</order>
+</decoder>
+```
+
+Rules: append `artex_wazuh_rules.xml` to `/var/ossec/etc/rules/local_rules.xml`.
+
+Manager `ossec.conf`, trigger YARA on FIM events:
+
+```xml
+<command>
+  <name>yara_linux</name>
+  <executable>yara.sh</executable>
+  <extra_args>-</extra_args>
+  <timeout_allowed>no</timeout_allowed>
+</command>
+
+<active-response>
+  <command>yara_linux</command>
+  <location>local</location>
+  <rules_id>550,554</rules_id>
+</active-response>
+```
+
+Rules 550 (modified) and 554 (added) fire on all FIM events, so every new or changed file in the watched paths gets scanned. Keep the watched paths tight.
+
+Restart:
+
+```
+systemctl restart wazuh-manager
+systemctl restart wazuh-agent    # on endpoints
+```
+
+Validate config first: `/var/ossec/bin/wazuh-analysisd -t`
+
+## 3. Test
+
+```
+echo "ARTEX_WRITE_PROBE" > /tmp/test_probe.txt
+curl -A "artex-pentest/1.0" http://<webserver>/
+```
+
+Expected: 100505 (YARA content match) and 100500 (user agent). Five curls in 5 minutes triggers 100502.
+
+Dashboard search: `rule.groups: artex`
+
+## Notes
+
+- 100504 needs the SHA-256 field; FIM computes it with `check_all="yes"`.
+- Windows endpoints: reuse the YARA integration with `yara64.exe` and a PowerShell active-response script. Rules 100505 and 100506 work unchanged if the log line format matches the decoder.
+- On any 100504, 100505 or 100506 hit: isolate, hash and preserve the file before analysis.
+- Treat hits as leads. Pentesters' authorised tooling can match user-agent and probe rules.
+
+Maintained by Dr. Abdul Shareef Pallivalappil, TALFOR Cybersecurity & Digital Forensics.
