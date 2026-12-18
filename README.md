@@ -5,7 +5,10 @@ Wazuh rules, decoder and YARA active-response setup for detecting ARTEX agentic 
 Contents:
 
 - `artex_wazuh_rules.xml`: Wazuh rules, IDs 100500 to 100509
-- This README: deployment steps
+- `artex_wazuh_os_triggers.xml`: OS-specific YARA trigger rules 100510 and 100511 (mixed estates)
+- `active-response/windows/`: `yara.cmd` and `yara.ps1` for Windows agents
+- `WINDOWS.md`: Windows agent and mixed-estate setup
+- This README: Linux deployment steps
 
 ## Credits and prerequisites
 
@@ -40,7 +43,7 @@ mkdir -p /var/ossec/ruleset/yara
 cp artex.yar /var/ossec/ruleset/yara/artex.yar
 ```
 
-Active response script `/var/ossec/active-response/bin/yara.sh`:
+Active response script `/var/ossec/active-response/bin/yara.sh` (`artex.yar` is plain-text source rules, so no `-C`; that flag is only for rules precompiled with `yarac`):
 
 ```bash
 #!/bin/bash
@@ -53,7 +56,7 @@ FILE=$(echo "$INPUT_JSON" | jq -r .parameters.alert.syscheck.path)
 [ "$CMD" = "add" ] || exit 0
 [ -f "$FILE" ] || exit 0
 
-yara -C -w "$RULES" "$FILE" 2>/dev/null | while read -r line; do
+yara -w "$RULES" "$FILE" 2>/dev/null | while read -r line; do
   RULE=$(echo "$line" | awk '{print $1}')
   echo "wazuh-yara: INFO - Scan result: $RULE $FILE" >> "$LOG"
 done
@@ -106,7 +109,7 @@ Web servers: collect access logs, e.g.
 
 Rules: append `artex_wazuh_rules.xml` to `/var/ossec/etc/rules/local_rules.xml`.
 
-Manager `ossec.conf`, trigger YARA on FIM events:
+Manager `ossec.conf`, trigger YARA on FIM events (Linux-only estate):
 
 ```xml
 <command>
@@ -124,6 +127,8 @@ Manager `ossec.conf`, trigger YARA on FIM events:
 ```
 
 Rules 550 (modified) and 554 (added) fire on all FIM events, so every new or changed file in the watched paths gets scanned. Keep the watched paths tight.
+
+Mixed Windows and Linux estate: do not use the block above. Follow `WINDOWS.md`, which splits the trigger by OS.
 
 Restart:
 
@@ -148,7 +153,7 @@ Dashboard search: `rule.groups: artex`
 ## Notes
 
 - 100504 needs the SHA-256 field; FIM computes it with `check_all="yes"`.
-- Windows endpoints: reuse the YARA integration with `yara64.exe` and a PowerShell active-response script. Rules 100505 and 100506 work unchanged if the log line format matches the decoder.
+- Windows endpoints: see `WINDOWS.md`.
 - On any 100504, 100505 or 100506 hit: isolate, hash and preserve the file before analysis.
 - Treat hits as leads. Pentesters' authorised tooling can match user-agent and probe rules.
 
