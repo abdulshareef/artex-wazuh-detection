@@ -1,0 +1,25 @@
+<!-- Fallback ARTEX web-log rules for IIS. Append to /var/ossec/etc/rules/local_rules.xml -->
+<!-- Use only if rules 100500 and 100501 do not fire on your IIS logs (check with wazuh-logtest, see WINDOWS.md). -->
+<!-- These match on the log file location (IIS W3SVC log path) instead of the Wazuh web-log parent rule. -->
+
+<group name="artex,agentic_offensive,iis,">
+
+  <rule id="100512" level="12">
+    <location>W3SVC</location>
+    <regex type="pcre2">(?i)artex-(pentest|readonly|verify|enrich)/1\.0|ARTEX-worker/1\.0</regex>
+    <description>ARTEX agentic scanner user agent in IIS log (fallback rule)</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+  </rule>
+
+  <rule id="100513" level="10">
+    <location>W3SVC</location>
+    <regex type="pcre2">(?i)zzz-nonexistent-xyz123|artex_control_marker_zz9q|ARTEX_PROBE_UNSET|spa-api-recon</regex>
+    <description>ARTEX probe placeholder or recon marker in IIS log (fallback rule)</description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+  </rule>
+
+</group>
