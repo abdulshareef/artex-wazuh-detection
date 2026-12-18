@@ -6,9 +6,10 @@ Contents:
 
 - `artex_wazuh_rules.xml`: Wazuh rules, IDs 100500 to 100509
 - `artex_wazuh_os_triggers.xml`: OS-specific YARA trigger rules 100510 and 100511 (mixed estates)
+- `artex_wazuh_iis_rules.xml`: fallback IIS web-log rules 100512 and 100513
 - `active-response/windows/`: `yara.cmd` and `yara.ps1` for Windows agents
-- `WINDOWS.md`: Windows agent and mixed-estate setup
-- This README: Linux deployment steps
+- `WINDOWS.md`: full Windows setup (YARA, Sysmon, IIS, mixed estate, tests)
+- This README: Linux deployment steps and the Windows agent configuration summary
 
 ## Credits and prerequisites
 
@@ -18,7 +19,7 @@ https://github.com/ThreatDefence/agentic-attack-detections/tree/main/frameworks/
 
 Check the repository's LICENSE before redistributing.
 
-Requires: Wazuh 4.x, `yara` and `jq` on Linux endpoints.
+Requires: Wazuh 4.x. Linux endpoints need `yara` and `jq`. Windows endpoints need `yara64.exe`.
 
 Untested in production. Validate on a lab agent first.
 
@@ -36,6 +37,8 @@ Untested in production. Validate on a lab agent first.
 | 100507 | Docker events referencing tomicdd/artex or congdonglinux/artex |
 | 100508 | Sysmon process creation with ARTEX naming |
 | 100509 | Linux auditd execution referencing ARTEX binaries |
+| 100510, 100511 | YARA scan triggers for Windows and Linux FIM events (mixed estates) |
+| 100512, 100513 | IIS fallback versions of 100500 and 100501 |
 
 Rules 100507 to 100509 need the Docker listener, Sysmon and auditd respectively. Skip any you do not collect.
 
@@ -96,7 +99,58 @@ Web servers: collect access logs, e.g.
 </localfile>
 ```
 
-## 2. Manager
+## 2. Windows agent configuration (summary)
+
+Full steps, Sysmon setup, IIS verification and tests are in `WINDOWS.md`.
+
+Copy these files on the Windows endpoint:
+
+| File | Destination |
+|---|---|
+| `yara64.exe` | `C:\Program Files (x86)\ossec-agent\ruleset\yara\` |
+| `artex.yar` | `C:\Program Files (x86)\ossec-agent\ruleset\yara\` |
+| `active-response/windows/yara.cmd` | `C:\Program Files (x86)\ossec-agent\active-response\bin\` |
+| `active-response/windows/yara.ps1` | `C:\Program Files (x86)\ossec-agent\active-response\bin\` |
+
+Agent `ossec.conf` additions:
+
+```xml
+<syscheck>
+  <directories realtime="yes" check_all="yes">C:\inetpub\wwwroot,C:\Windows\Temp,C:\Users\Public,C:\ProgramData</directories>
+</syscheck>
+
+<!-- YARA match results written by yara.ps1 -->
+<localfile>
+  <log_format>syslog</log_format>
+  <location>active-response\active-responses.log</location>
+</localfile>
+
+<!-- IIS access logs (web servers only) -->
+<localfile>
+  <log_format>iis</log_format>
+  <location>C:\inetpub\logs\LogFiles\W3SVC1\u_ex*.log</location>
+</localfile>
+
+<!-- Sysmon process creation, needed for rule 100508 -->
+<localfile>
+  <location>Microsoft-Windows-Sysmon/Operational</location>
+  <log_format>eventchannel</log_format>
+</localfile>
+```
+
+If the agent already has a `<syscheck>` block, add the `<directories>` line to it instead of creating a second block. Skip the IIS and Sysmon entries on endpoints that do not have them.
+
+Restart: `Restart-Service WazuhSvc`
+
+Test from PowerShell:
+
+```powershell
+Set-Content -Path C:\Windows\Temp\test_probe.txt -Value "ARTEX_WRITE_PROBE"
+```
+
+Expected: rule 100505. Check `IIS` detection with `wazuh-logtest` as described in `WINDOWS.md`; use `artex_wazuh_iis_rules.xml` if rule 100500 does not fire.
+
+## 3. Manager
 
 `/var/ossec/etc/decoders/local_decoder.xml`:
 
@@ -132,18 +186,18 @@ Manager `ossec.conf`, trigger YARA on FIM events (Linux-only estate):
 
 Rules 550 (modified) and 554 (added) fire on all FIM events, so every new or changed file in the watched paths gets scanned. Keep the watched paths tight.
 
-Mixed Windows and Linux estate: do not use the block above. Follow `WINDOWS.md`, which splits the trigger by OS.
+Mixed Windows and Linux estate: do not use the block above. Append `artex_wazuh_os_triggers.xml` and use the per-OS active-response blocks in `WINDOWS.md`.
 
 Restart:
 
 ```
 systemctl restart wazuh-manager
-systemctl restart wazuh-agent    # on endpoints
+systemctl restart wazuh-agent    # on Linux endpoints
 ```
 
 Validate config first: `/var/ossec/bin/wazuh-analysisd -t`
 
-## 3. Test
+## 4. Test (Linux)
 
 ```
 echo "ARTEX_WRITE_PROBE" > /tmp/test_probe.txt
@@ -157,7 +211,6 @@ Dashboard search: `rule.groups: artex`
 ## Notes
 
 - 100504 needs the SHA-256 field; FIM computes it with `check_all="yes"`.
-- Windows endpoints: see `WINDOWS.md`.
 - On any 100504, 100505 or 100506 hit: isolate, hash and preserve the file before analysis.
 - Treat hits as leads. Pentesters' authorised tooling can match user-agent and probe rules.
 
