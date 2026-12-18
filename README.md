@@ -12,7 +12,11 @@ Contents:
 
 ## Credits and prerequisites
 
-The YARA rules this set drives (`ARTEX_Operator_Binary_Strings`, `ARTEX_Console_Web_Assets`, `ARTEX_Backdoored_Console_Binary`, `ARTEX_Probe_Artifacts_In_Files`) were authored by ThreatDefence (2026-11-20) and are not redistributed here. Save them as `artex.yar` from their original source before deployment.
+The YARA rules this set drives (`ARTEX_Operator_Binary_Strings`, `ARTEX_Console_Web_Assets`, `ARTEX_Backdoored_Console_Binary`, `ARTEX_Probe_Artifacts_In_Files`) were authored by ThreatDefence (2026-11-20) and are not redistributed here. Get them from the source and save them as `artex.yar` before deployment:
+
+https://github.com/ThreatDefence/agentic-attack-detections/tree/main/frameworks/artex/yara
+
+Check the repository's LICENSE before redistributing.
 
 Requires: Wazuh 4.x, `yara` and `jq` on Linux endpoints.
 
